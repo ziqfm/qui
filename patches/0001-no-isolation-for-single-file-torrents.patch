@@ -1,32 +1,43 @@
-diff --git a/internal/services/crossseed/service.go b/internal/services/crossseed/service.go
-index dfcb85e1ba118b9689603643f9417a0558276de5..d76e0a7327604ace460d05766a41d10d24efd463 100644
---- a/internal/services/crossseed/service.go
-+++ b/internal/services/crossseed/service.go
-@@ -12247,6 +12247,11 @@ func (s *Service) linkPresetDir(
- // folder brings its own top folder. A rootless torrent gets an isolation
- // folder named after the torrent, and the tree goes into it.
- func linkDestDir(d fsops.PathDialect, presetDir, torrentName string, files []hardlinktree.TorrentFile) (topFolder, destDir string) {
-+	// Local patch: a single bare file goes straight into presetDir, with no
-+	// isolation folder. LinkIntoNewFolder isolates it only when the name is taken.
-+	if len(files) == 1 && !hardlinktree.HasCommonRootFolder(files) {
-+		return "", presetDir
-+	}
- 	if hardlinktree.HasCommonRootFolder(files) {
- 		root, _, _ := strings.Cut(files[0].Path, "/")
- 		return d.Join(presetDir, root), presetDir
-@@ -12274,6 +12279,15 @@ func LinkIntoNewFolder(
- 	if err := backend.MkdirAll(ctx, presetDir, fsutil.ContentDirMode); err != nil {
- 		return nil, fmt.Errorf("create link directory %s: %w", presetDir, err)
+diff --git a/internal/services/linktree/linktree.go b/internal/services/linktree/linktree.go
+index 53a381d4dd4dedd9fd0233d3d0d151a7de00e81e..3c8a58eca2481a587a96c96a382056a22e37f726 100644
+--- a/internal/services/linktree/linktree.go
++++ b/internal/services/linktree/linktree.go
+@@ -122,6 +122,9 @@ func Plan(ctx context.Context, req Request) (*TreePlan, error) {
+ 	if _, err := req.Backend.Lstat(ctx, p.topFolder(p.PresetDir)); err == nil {
+ 		p.SavePath = p.hashedFolder(p.PresetDir)
  	}
-+	if topFolder == "" {
-+		// Local patch: link the single file into presetDir when its name is free.
-+		// When it is taken, isolate it the way upstream does any rootless torrent.
-+		if _, err := backend.Lstat(ctx, d.Join(presetDir, d.FromSlash(files[0].Path))); errors.Is(err, fs.ErrNotExist) {
-+			return link(destDir)
-+		}
-+		topFolder = d.Join(presetDir, pathutil.IsolationFolder(torrentName))
-+		destDir = topFolder
++	if p.bareFileFree(ctx, p.PresetDir) {
++		p.SavePath = p.PresetDir
 +	}
- 	if err := backend.Mkdir(ctx, topFolder, fsutil.ContentDirMode); err != nil {
+ 	for _, link := range req.Links {
+ 		p.TorrentPaths = append(p.TorrentPaths, link.TorrentPath)
+ 	}
+@@ -218,6 +221,17 @@ func (p *TreePlan) topFolder(presetDir string) string {
+ 	return d.Join(presetDir, pathutil.IsolationFolder(p.req.Torrent.Name))
+ }
+ 
++// Local patch: a single-file torrent without a folder links straight into
++// presetDir while its name is free there, with no isolation folder.
++func (p *TreePlan) bareFileFree(ctx context.Context, presetDir string) bool {
++	if p.root != "" || len(p.req.Torrent.Files) != 1 {
++		return false
++	}
++	d := p.req.Backend.Paths()
++	_, err := p.req.Backend.Lstat(ctx, d.Join(presetDir, d.FromSlash(p.req.Torrent.Files[0])))
++	return errors.Is(err, fs.ErrNotExist)
++}
++
+ func (p *TreePlan) hashedFolder(presetDir string) string {
+ 	return p.req.Backend.Paths().Join(presetDir, pathutil.HashedIsolationFolder(p.req.Torrent.InfoHash, p.req.Torrent.Name))
+ }
+@@ -285,7 +299,9 @@ func (p *TreePlan) createIn(ctx context.Context, baseDir string) (*Tree, *Error)
+ 
+ 	topFolder := p.topFolder(presetDir)
+ 	treeDir, savePath, reserved := topFolder, p.destination(presetDir), topFolder
+-	if err := b.Mkdir(ctx, topFolder, fsutil.ContentDirMode); err != nil {
++	if p.bareFileFree(ctx, presetDir) {
++		treeDir, savePath, reserved = presetDir, presetDir, ""
++	} else if err := b.Mkdir(ctx, topFolder, fsutil.ContentDirMode); err != nil {
  		if !errors.Is(err, fs.ErrExist) {
- 			return nil, fmt.Errorf("create link folder %s: %w", topFolder, err)
+ 			return nil, classify(err)
+ 		}
