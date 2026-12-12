@@ -115,6 +115,13 @@ jobs:
           # Drop build paths from the binary (upstream's release builds do this too)
           sed -i 's/^RUN CGO_ENABLED=0 go build \\$/RUN CGO_ENABLED=0 go build -trimpath \\/' "$F"
 
+          # Upstream bug since v1.38.0: the web build imports internal/themes/assets/premium/phosphor.css,
+          # but the frontend stage never copies it. Skipped once upstream copies it itself.
+          if ! grep -q "^COPY internal/themes/assets" "$F"; then
+            sed -i '/^RUN pnpm run build$/i COPY internal/themes/assets/ /app/internal/themes/assets/' "$F"
+            grep -q "^COPY internal/themes/assets/ " "$F" || { echo "theme assets injection failed"; exit 1; }
+          fi
+
           grep -q "^ENV GOARM64=${GOARM64_TARGET}$" "$F" || { echo "GOARM64 injection failed"; exit 1; }
           grep -q "go build -trimpath" "$F" || { echo "-trimpath injection failed"; exit 1; }
           echo "Dockerfile patched successfully."
