@@ -19,6 +19,7 @@ on:
 env:
   IMAGE_NAME: qui
   GOARM64_TARGET: v8.2,crypto
+  TEST_PKG: internal/services/linktree
 
 concurrency:
   group: build
@@ -97,7 +98,7 @@ jobs:
             echo "Applying $p"
             git -C qui apply --3way --verbose "../$p"
           done
-          cp overlay/tests/*_test.go qui/internal/services/crossseed/
+          cp overlay/tests/*_test.go "qui/$TEST_PKG/"
 
           git -C qui diff HEAD --stat
 
@@ -128,7 +129,7 @@ jobs:
       - name: Test the patched behavior
         if: steps.check_build.outputs.build_needed == 'true'
         working-directory: qui
-        run: go test -count=1 ./internal/services/crossseed/ -run 'TestLocalPatch|TestLinkDestDir|TestLinkIntoNewFolder'
+        run: go test -count=1 "./$TEST_PKG/"
 
       - name: Set up Docker Buildx
         if: steps.check_build.outputs.build_needed == 'true'
